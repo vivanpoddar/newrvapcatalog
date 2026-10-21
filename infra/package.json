@@ -1,0 +1,32 @@
+{
+  "name": "infra",
+  "version": "0.1.0",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w",
+    "test": "jest",
+    "cdk": "cdk"
+  },
+  "devDependencies": {
+    "@swc/core": "^1.15.0",
+    "@swc/jest": "^0.2.39",
+    "@types/aws-lambda": "^8.10.162",
+    "@types/jest": "^30",
+    "@types/node": "^24.10.1",
+    "aws-cdk": "2.1133.0",
+    "esbuild": "^0.28.2",
+    "jest": "^30",
+    "tsx": "^4.23.0",
+    "typescript": "~5.8.3"
+  },
+  "dependencies": {
+    "@aws-sdk/client-cognito-identity-provider": "^3.1111.0",
+    "@aws-sdk/client-dynamodb": "^3.1111.0",
+    "@aws-sdk/client-sesv2": "^3.1111.0",
+    "@aws-sdk/lib-dynamodb": "^3.1111.0",
+    "aws-cdk-lib": "^2.262.0",
+    "aws-jwt-verify": "^5.2.1",
+    "constructs": "^10.5.0",
+    "ulid": "^3.0.2"
+  }
+}

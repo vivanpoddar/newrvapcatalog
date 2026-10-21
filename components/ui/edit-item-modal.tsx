@@ -13,6 +13,7 @@ interface EditItemModalProps {
   onSave: (item: EditableItem) => void;
   item: EditableItem | null;
   isEditing?: boolean;
+  isSlow?: boolean;
 }
 
 export interface EditableItem {
@@ -23,6 +24,7 @@ export interface EditableItem {
   first: string;
   last: string;
   editedtranslated: string | string[] | null;
+  sheetId: string;
 }
 
 export function EditItemModal({
@@ -30,7 +32,8 @@ export function EditItemModal({
   onClose,
   onSave,
   item,
-  isEditing = false
+  isEditing = false,
+  isSlow = false
 }: EditItemModalProps) {
   const [formData, setFormData] = useState<EditableItem | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -356,6 +359,21 @@ export function EditItemModal({
 
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">
+              ID
+            </label>
+            <Input
+              type="text"
+              value={formData.sheetId}
+              onChange={(e) => handleInputChange('sheetId', e.target.value)}
+              disabled={isEditing}
+              placeholder="Optional — e.g. 1029 VIV-E 5.1"
+              className={errors.sheetId ? 'border-red-500' : ''}
+            />
+            {errors.sheetId && <p className="text-red-500 text-xs mt-1">{errors.sheetId}</p>}
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
               Edited/Translated
             </label>
             <DropdownMenu>
@@ -433,7 +451,11 @@ export function EditItemModal({
             disabled={isEditing}
             className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white border-blue-600"
           >
-            {isEditing ? "Saving..." : "Save Changes"}
+            {isEditing
+              ? isSlow
+                ? "Still working — server is starting up…"
+                : "Saving..."
+              : "Save Changes"}
           </Button>
         </div>
       </div>

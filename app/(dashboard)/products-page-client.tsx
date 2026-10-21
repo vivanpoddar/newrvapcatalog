@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useMemo } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import Fuse from "fuse.js";
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import Catalog from '../../components/catalog/catalog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -9,14 +10,78 @@ import { Button } from '@/components/ui/button';
 import { Slider } from '@/components/ui/slider';
 import { File, PlusCircle } from 'lucide-react';
 import { CreateItemModal } from "@/components/ui/create-item-modal";
+import { LoginGateModal } from "@/components/ui/login-gate-modal";
+import { useLoginGate } from "@/components/use-login-gate";
+import { MultiSelectDropdown, MultiSelectOption } from "@/components/ui/multi-select-dropdown";
+import type { CatalogItem } from "./page";
+import {
+  type SortColumn,
+  SORT_COLUMNS,
+  getSortValue,
+  compareSortValues,
+} from "@/lib/catalog-sort";
 
-export default function ProductsPageClient({ catalog, isAdmin }: { catalog: any; isAdmin: boolean }) {
+// Code + full name, in the same order as the desktop tab row below — used
+// by the mobile Category/Language dropdowns (see MultiSelectDropdown).
+const CATEGORY_OPTIONS: MultiSelectOption[] = [
+  { code: "CLB", name: "Class books" },
+  { code: "DDL", name: "Lives of Direct Disciples of Sri Ramakrishna" },
+  { code: "DMW", name: "Divine mother worship" },
+  { code: "GIT", name: "Gita" },
+  { code: "HIS", name: "History" },
+  { code: "HMS", name: "Holy Mother, Life and Teachings" },
+  { code: "KID", name: "Children" },
+  { code: "MNP", name: "Mythology & Puranas" },
+  { code: "ODL", name: "Lives of Other Disciples" },
+  { code: "OPH", name: "Other Philosophies" },
+  { code: "PIL", name: "Pilgrimage & Tourism" },
+  { code: "SCI", name: "Science" },
+  { code: "SER", name: "Service to humanity" },
+  { code: "SHR", name: "Subset of Hindu religion" },
+  { code: "SMH", name: "Songs, Mantra, Shlokas, Prayers & Hymns" },
+  { code: "SNK", name: "Sankara" },
+  { code: "SPD", name: "Spiritual Practice & Discipline" },
+  { code: "SRK", name: "Sri Ramakrishna, Life & Teachings" },
+  { code: "VED", name: "Vedanta Philosophy" },
+  { code: "VIV", name: "Swami Vivekananda, Life & Teachings" },
+  { code: "UVO", name: "Upanishads, Vedas, Sutras etc." },
+];
+
+const LANGUAGE_OPTIONS: MultiSelectOption[] = [
+  { code: "E", name: "English" },
+  { code: "S", name: "Sanskrit" },
+  { code: "H", name: "Hindi" },
+  { code: "B", name: "Bengali" },
+  { code: "T", name: "Tamil" },
+];
+
+const CATEGORY_CODES = CATEGORY_OPTIONS.map((o) => o.code);
+const LANGUAGE_CODES = LANGUAGE_OPTIONS.map((o) => o.code);
+
+export default function ProductsPageClient({ catalog, isAdmin }: { catalog: CatalogItem[]; isAdmin: boolean }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   
   const [selectedTabs, setSelectedTabs] = useState<string[]>([""]);
   const [isCreateModalOpen, setCreateModalOpen] = useState(false);
-  
+  const [isCreating, setIsCreating] = useState(false);
+  const [isCreateSlow, setIsCreateSlow] = useState(false);
+  const { isGateOpen, withLoginGate, handleGateSuccess, handleGateClose } = useLoginGate();
+
+  const [sortColumn, setSortColumn] = useState<SortColumn | null>("number");
+  const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
+
+  const handleSort = useCallback((column: SortColumn) => {
+    setSortColumn((prevColumn) => {
+      if (prevColumn === column) {
+        setSortDirection((prevDirection) => (prevDirection === "asc" ? "desc" : "asc"));
+        return column;
+      }
+      setSortDirection("asc");
+      return column;
+    });
+  }, []);
+
   // Separate state for categories (genres) and languages
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
   const [selectedLanguages, setSelectedLanguages] = useState<string[]>([]);
@@ -39,16 +104,121 @@ export default function ProductsPageClient({ catalog, isAdmin }: { catalog: any;
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [pageSize] = useState<number>(100); // Fixed page size of 100
 
-  // Extract catalog data and pagination info
-  const catalogData = catalog?.data || [];
-  const paginationInfo = catalog?.pagination || {
-    page: 1,
-    pageSize: 100,
-    total: 0,
-    totalPages: 1,
-    hasNext: false,
-    hasPrev: false
-  };
+  // The full catalog is fetched once (see page.tsx) and cached as a prop;
+  // filtering, fuzzy search, and pagination all run client-side here
+  // instead of round-tripping to the server per filter change.
+  const catalogData = catalog || [];
+
+  const genreCodes = ["CLB", "DDL", "DMW", "GIT", "HIS", "HMS", "KID", "MNP", "ODL", "OPH", "PIL", "SCI", "SER", "SHR", "SMH", "SNK", "SPD", "SRK", "VED", "VIV", "UVO"];
+  const languageCodes = ["E", "S", "H", "B", "T"];
+
+  const activeGenres = selectedTabs.includes("") ? [] : selectedTabs.filter((t) => genreCodes.includes(t));
+  const activeLanguages = selectedTabs.includes("") ? [] : selectedTabs.filter((t) => languageCodes.includes(t));
+
+  const titleFuse = useMemo(
+    () => new Fuse(catalogData, { keys: ["title"], threshold: 0.4 }),
+    [catalogData]
+  );
+  const idFuse = useMemo(
+    () => new Fuse(catalogData, { keys: ["id"], threshold: 0.4 }),
+    [catalogData]
+  );
+  const authorFuse = useMemo(
+    () => new Fuse(catalogData, { keys: ["firstname", "lastname"], threshold: 0.4 }),
+    [catalogData]
+  );
+  const generalFuse = useMemo(
+    () => new Fuse(catalogData, { keys: ["title", "id", "firstname", "lastname"], threshold: 0.4 }),
+    [catalogData]
+  );
+
+  const filteredCatalog = useMemo(() => {
+    let results: CatalogItem[] = catalogData;
+
+    if (activeGenres.length > 0) {
+      results = results.filter((item) => activeGenres.includes(item.category));
+    }
+    if (activeLanguages.length > 0) {
+      results = results.filter((item) =>
+        (Array.isArray(item.language) ? item.language : [item.language]).some((lang) =>
+          activeLanguages.includes(lang)
+        )
+      );
+    }
+    if (isYearFilterActive) {
+      results = results.filter(
+        (item) =>
+          item.pubyear != null && item.pubyear >= yearRange[0] && item.pubyear <= yearRange[1]
+      );
+    }
+
+    const idSet = (items: CatalogItem[]) => new Set(items.map((i) => i.id));
+
+    if (titleSearchQuery.trim()) {
+      const matchIds = idSet(titleFuse.search(titleSearchQuery.trim()).map((r) => r.item));
+      results = results.filter((item) => matchIds.has(item.id));
+    }
+    if (idSearchQuery.trim()) {
+      const matchIds = idSet(idFuse.search(idSearchQuery.trim()).map((r) => r.item));
+      results = results.filter((item) => matchIds.has(item.id));
+    }
+    if (authorSearchQuery.trim()) {
+      const matchIds = idSet(authorFuse.search(authorSearchQuery.trim()).map((r) => r.item));
+      results = results.filter((item) => matchIds.has(item.id));
+    }
+
+    if (isSearchFilterActive && activeSearchQueries.length > 0) {
+      for (const { criteria, query } of activeSearchQueries) {
+        if (!query.trim()) continue;
+        const fuse = criteria === "title" ? titleFuse : criteria === "id" ? idFuse : criteria === "author" ? authorFuse : generalFuse;
+        const matchIds = idSet(fuse.search(query.trim()).map((r) => r.item));
+        results = results.filter((item) => matchIds.has(item.id));
+      }
+    }
+
+    return results;
+  }, [
+    catalogData,
+    activeGenres,
+    activeLanguages,
+    isYearFilterActive,
+    yearRange,
+    titleSearchQuery,
+    idSearchQuery,
+    authorSearchQuery,
+    isSearchFilterActive,
+    activeSearchQueries,
+    titleFuse,
+    idFuse,
+    authorFuse,
+    generalFuse,
+  ]);
+
+  const sortedCatalog = useMemo(() => {
+    if (!sortColumn) return filteredCatalog;
+    return [...filteredCatalog].sort((a, b) =>
+      compareSortValues(getSortValue(a, sortColumn), getSortValue(b, sortColumn), sortDirection)
+    );
+  }, [filteredCatalog, sortColumn, sortDirection]);
+
+  const paginationInfo = useMemo(() => {
+    const total = sortedCatalog.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const page = Math.min(currentPage, totalPages);
+    return {
+      page,
+      pageSize,
+      total,
+      totalPages,
+      hasNext: page < totalPages,
+      hasPrev: page > 1,
+    };
+  }, [sortedCatalog.length, pageSize, currentPage]);
+
+  const paginatedCatalog = useMemo(() => {
+    const start = (paginationInfo.page - 1) * pageSize;
+    return sortedCatalog.slice(start, start + pageSize);
+  }, [sortedCatalog, paginationInfo.page, pageSize]);
 
   const yearFilterId = `year-${yearRange[0]}-${yearRange[1]}`;
   const searchFilterIds = activeSearchQueries.map(sq => `search-${sq.criteria}-${sq.query}`);
@@ -156,6 +326,28 @@ export default function ProductsPageClient({ catalog, isAdmin }: { catalog: any;
     console.log('Final selected tabs:', filteredValues);
     setSelectedTabs(filteredValues);
   }, [selectedTabs, isYearFilterActive, isSearchFilterActive]);
+
+  // Used by the mobile Category/Language dropdowns (MultiSelectDropdown),
+  // which report their full next-selection rather than a single toggled
+  // value — replace just that group's codes within selectedTabs, leaving
+  // the other group and any special tabs (year/search) untouched.
+  const replaceTabGroup = useCallback((groupCodes: string[], nextCodes: string[]) => {
+    setSelectedTabs((prev) => {
+      const kept = prev.filter((t) => t !== "" && !groupCodes.includes(t));
+      const next = [...kept, ...nextCodes];
+      return next.length > 0 ? next : [""];
+    });
+  }, []);
+
+  const handleCategorySelectionChange = useCallback(
+    (codes: string[]) => replaceTabGroup(CATEGORY_CODES, codes),
+    [replaceTabGroup]
+  );
+
+  const handleLanguageSelectionChange = useCallback(
+    (codes: string[]) => replaceTabGroup(LANGUAGE_CODES, codes),
+    [replaceTabGroup]
+  );
 
   const handleYearRangeChange = useCallback((values: number[]) => {
     setTempYearRange(values);
@@ -509,9 +701,6 @@ export default function ProductsPageClient({ catalog, isAdmin }: { catalog: any;
     return () => clearTimeout(timeoutId);
   }, [updateURLParams]);
 
-  // Remove client-side filtering since data is now pre-filtered on server
-  const filteredCatalog = catalogData;
-
   // Pagination handlers
   const goToPage = useCallback((page: number) => {
     if (page >= 1 && page <= paginationInfo.totalPages && page !== currentPage) {
@@ -547,6 +736,8 @@ export default function ProductsPageClient({ catalog, isAdmin }: { catalog: any;
   }, [selectedTabs, isYearFilterActive, yearRange, isSearchFilterActive, activeSearchQueries, titleSearchQuery, idSearchQuery, authorSearchQuery]);
 
   const handleCreateItem = useCallback(async (newItem: any) => {
+    setIsCreating(true);
+    setIsCreateSlow(false);
     try {
       // Create FormData for the API call
       const formData = new FormData();
@@ -557,15 +748,16 @@ export default function ProductsPageClient({ catalog, isAdmin }: { catalog: any;
       formData.append('firstname', newItem.first || '');
       formData.append('lastname', newItem.last || '');
       formData.append('editedtranslated', Array.isArray(newItem.editedtranslated) ? newItem.editedtranslated.join(', ') : (newItem.editedtranslated || ''));
-      
+      formData.append('sheetId', newItem.sheetId || '');
+
       // Import the createProduct action
       const { createProduct } = await import('./actions');
-      const result = await createProduct(formData);
-      
+      const result = await createProduct(formData, () => setIsCreateSlow(true));
+
       if (result.success) {
         // Close the modal after successful creation
         setCreateModalOpen(false);
-        
+
         // Refresh the page to show updated data
         window.location.reload();
       } else {
@@ -574,6 +766,9 @@ export default function ProductsPageClient({ catalog, isAdmin }: { catalog: any;
     } catch (error) {
       console.error('Create error:', error);
       alert('An error occurred while creating the item');
+    } finally {
+      setIsCreating(false);
+      setIsCreateSlow(false);
     }
   }, []);
 
@@ -858,7 +1053,7 @@ export default function ProductsPageClient({ catalog, isAdmin }: { catalog: any;
                       </span>
                   </Button>
                   {isAdmin && (
-                    <Button size="sm" className="hover:bg-white hover:text-black h-8 gap-1 border w-full md:w-auto text-xs md:text-sm" onClick={() => setCreateModalOpen(true)}>
+                    <Button size="sm" className="hover:bg-white hover:text-black h-8 gap-1 border w-full md:w-auto text-xs md:text-sm" onClick={() => withLoginGate(() => setCreateModalOpen(true))()}>
                         <PlusCircle className="h-3 w-3 md:h-3.5 md:w-3.5" />
                         <span className="md:sr-only lg:not-sr-only lg:whitespace-nowrap">
                             Add Book
@@ -870,63 +1065,25 @@ export default function ProductsPageClient({ catalog, isAdmin }: { catalog: any;
 
           {/* Category and Language Tabs - Responsive layout */}
           <div className='mb-1 md:mb-2'>
-            {/* Mobile: Multi-row layout to prevent overflow */}
-            <div className="md:hidden space-y-1">
-              {/* Mobile Row 1: First set of categories */}
-              <div className="w-full overflow-hidden px-1">
-                <div className="flex items-center gap-1">
-                  <div className="overflow-x-auto scrollbar-hide flex-1">
-                    <TabsList className="flex min-w-full w-max overflow-visible scrollbar-hide min-h-[20px] p-0">
-                      <TabsTrigger value="CLB" title="Class books" className="flex-shrink-0 text-[9px] px-0.5 min-w-[24px]">CLB</TabsTrigger>
-                      <TabsTrigger value="DDL" title="Lives of Direct Disciples of Sri Ramakrishna" className="flex-shrink-0 text-[9px] px-0.5 min-w-[24px]">DDL</TabsTrigger>
-                      <TabsTrigger value="DMW" title="Divine mother worship" className="flex-shrink-0 text-[9px] px-0.5 min-w-[24px]">DMW</TabsTrigger>
-                      <TabsTrigger value="GIT" title="Gita" className="flex-shrink-0 text-[9px] px-0.5 min-w-[24px]">GIT</TabsTrigger>
-                      <TabsTrigger value="HIS" title="History" className="flex-shrink-0 text-[9px] px-0.5 min-w-[24px]">HIS</TabsTrigger>
-                      <TabsTrigger value="HMS" title="Holy Mother, Life and Teachings" className="flex-shrink-0 text-[9px] px-0.5 min-w-[24px]">HMS</TabsTrigger>
-                      <TabsTrigger value="KID" title="Children" className="flex-shrink-0 text-[9px] px-0.5 min-w-[24px]">KID</TabsTrigger>
-                      <TabsTrigger value="MNP" title="Mythology & Puranas" className="flex-shrink-0 text-[9px] px-0.5 min-w-[24px]">MNP</TabsTrigger>
-                      <TabsTrigger value="ODL" title="Lives of Other Disciples" className="flex-shrink-0 text-[9px] px-0.5 min-w-[24px]">ODL</TabsTrigger>
-                      <TabsTrigger value="OPH" title="Other Philosophies" className="flex-shrink-0 text-[9px] px-0.5 min-w-[24px]">OPH</TabsTrigger>
-                      <TabsTrigger value="PIL" title="Pilgrimage & Tourism" className="flex-shrink-0 text-[9px] px-0.5 min-w-[24px]">PIL</TabsTrigger>
-                    </TabsList>
-                  </div>
-                </div>
-              </div>
-              
-              {/* Mobile Row 2: Second set of categories */}
-              <div className="w-full overflow-hidden px-1">
-                <div className="flex items-center gap-1">
-                    <div className="overflow-x-auto scrollbar-hide flex-1">
-                      <TabsList className="flex min-w-full w-max overflow-visible scrollbar-hide min-h-[20px] p-0">
-                        <TabsTrigger value="SCI" title="Science" className="flex-shrink-0 min-w-[24px] text-[9px] px-0.5">SCI</TabsTrigger>
-                        <TabsTrigger value="SER" title="Service to humanity" className="flex-shrink-0 min-w-[24px] text-[9px] px-0.5">SER</TabsTrigger>
-                        <TabsTrigger value="SHR" title="Subset of Hindu religion" className="flex-shrink-0 min-w-[24px] text-[9px] px-0.5">SHR</TabsTrigger>
-                        <TabsTrigger value="SMH" title="Songs, Mantra, Shlokas, Prayers & Hymns" className="flex-shrink-0 min-w-[24px] text-[9px] px-0.5">SMH</TabsTrigger>
-                        <TabsTrigger value="SNK" title="Sankara" className="flex-shrink-0 min-w-[24px] text-[9px] px-0.5">SNK</TabsTrigger>
-                        <TabsTrigger value="SPD" title="Spiritual Practice & Discipline" className="flex-shrink-0 min-w-[24px] text-[9px] px-0.5">SPD</TabsTrigger>
-                        <TabsTrigger value="SRK" title="Sri Ramakrishna, Life & Teachings" className="flex-shrink-0 min-w-[24px] text-[9px] px-0.5">SRK</TabsTrigger>
-                        <TabsTrigger value="VED" title="Vedanta Philosophy" className="flex-shrink-0 min-w-[24px] text-[9px] px-0.5">VED</TabsTrigger>
-                        <TabsTrigger value="VIV" title="Swami Vivekananda, Life & Teachings" className="flex-shrink-0 min-w-[24px] text-[9px] px-0.5">VIV</TabsTrigger>
-                        <TabsTrigger value="UVO" title="Upanishads, Vedas, Sutras etc." className="flex-shrink-0 min-w-[24px] text-[9px] px-0.5">UVO</TabsTrigger>
-                      </TabsList>
-                    </div>
-                </div>
-              </div>
-              
-              {/* Mobile Row 3: Languages */}
-              <div className="w-full overflow-hidden px-1">
-                <div className="flex items-center gap-1">
-                  <div className="overflow-x-auto scrollbar-hide flex-1">
-                    <TabsList className="flex min-w-full w-max overflow-visible scrollbar-hide min-h-[20px] p-0">
-                      <TabsTrigger value="E" title="English" className="flex-shrink-0 text-[9px] px-1 min-w-[28px]">EN</TabsTrigger>
-                      <TabsTrigger value="S" title="Sanskrit" className="flex-shrink-0 text-[9px] px-1 min-w-[28px]">SA</TabsTrigger>
-                      <TabsTrigger value="H" title="Hindi" className="flex-shrink-0 text-[9px] px-1 min-w-[28px]">HI</TabsTrigger>
-                      <TabsTrigger value="B" title="Bengali" className="flex-shrink-0 text-[9px] px-1 min-w-[28px]">BN</TabsTrigger>
-                      <TabsTrigger value="T" title="Tamil" className="flex-shrink-0 text-[9px] px-1 min-w-[28px]">TA</TabsTrigger>
-                    </TabsList>
-                  </div>
-                </div>
-              </div>
+            {/* Mobile: two dropdowns (Category, Language) instead of the
+                horizontally-scrolling tab rows below — see MultiSelectDropdown.
+                Keeps this row a single fixed height regardless of how many
+                categories/languages exist. */}
+            <div className="md:hidden flex gap-2 px-1">
+              <MultiSelectDropdown
+                label="Category"
+                options={CATEGORY_OPTIONS}
+                selected={activeGenres}
+                onChange={handleCategorySelectionChange}
+                className="flex-1"
+              />
+              <MultiSelectDropdown
+                label="Language"
+                options={LANGUAGE_OPTIONS}
+                selected={activeLanguages}
+                onChange={handleLanguageSelectionChange}
+                className="flex-1"
+              />
             </div>
 
             {/* Desktop: Single row layout with horizontal scrolling */}
@@ -1074,14 +1231,28 @@ export default function ProductsPageClient({ catalog, isAdmin }: { catalog: any;
           </div>
 
           {/* Content container with top padding to account for sticky header */}
-          <div className="pt-4">
-              <Catalog data={filteredCatalog} isAdmin={isAdmin}></Catalog>
+          <div className="pt-16 md:pt-4">
+              <Catalog
+                data={paginatedCatalog}
+                isAdmin={isAdmin}
+                sortColumn={sortColumn}
+                sortDirection={sortDirection}
+                onSort={handleSort}
+              ></Catalog>
           </div>
 
           <CreateItemModal
             isOpen={isCreateModalOpen}
             onClose={() => setCreateModalOpen(false)}
             onSave={handleCreateItem}
+            isCreating={isCreating}
+            isSlow={isCreateSlow}
+          />
+
+          <LoginGateModal
+            isOpen={isGateOpen}
+            onClose={handleGateClose}
+            onSuccess={handleGateSuccess}
           />
       </Tabs>
   );

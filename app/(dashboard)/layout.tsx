@@ -1,10 +1,9 @@
 import Link from 'next/link';
 import {
-  Home,
+  BookMarked,
   LineChart,
   Package,
   Package2,
-  PanelLeft,
   Settings,
   ShoppingCart,
   SquareLibrary,
@@ -19,18 +18,18 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator
 } from '@/components/ui/breadcrumb';
-import { Button } from '@/components/ui/button';
-import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger
 } from '@/components/ui/tooltip';
-import { Analytics } from '@vercel/analytics/react';
 import { User } from './user';
 import { VercelLogo } from '@/components/icons';
 import Providers from './providers';
 import { NavItem } from './nav-item';
+import { MobileNavItem } from './mobile-nav-item';
+import { AdminNavItem } from './admin-nav-item';
+import { SignInNavItem } from './sign-in-nav-item';
 import { SearchInput } from './search';
 
 export default function DashboardLayout({
@@ -51,7 +50,6 @@ export default function DashboardLayout({
             {children}
           </main>
         </div>
-        <Analytics />
       </main>
     </Providers>
   );
@@ -61,20 +59,29 @@ export function DesktopNav() {
   return (
     <aside className="fixed inset-y-0 left-0 z-100 hidden w-14 flex-col border-r bg-background sm:flex">
       <nav className="flex flex-col items-center gap-4 px-2 sm:py-5">
-        <Link
-          href="#"
-          className="bg-white group flex h-9 w-9 shrink-0 items-center justify-center gap-2 rounded-full bg-primary text-lg font-semibold text-primary-foreground md:h-8 md:w-8 md:text-base"
-        >
-          <img src='/logo.svg' alt="RVAP" />
-        </Link>
-
-        <NavItem href="/home" label="Home">
-          <Home className="h-5 w-5" />
-        </NavItem>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Link
+              href="/home"
+              className="bg-white group flex h-9 w-9 shrink-0 items-center justify-center gap-2 rounded-full bg-primary text-lg font-semibold text-primary-foreground md:h-8 md:w-8 md:text-base"
+            >
+              <img src='/logo.svg' alt="RVAP" />
+              <span className="sr-only">Home</span>
+            </Link>
+          </TooltipTrigger>
+          <TooltipContent side="right">Home</TooltipContent>
+        </Tooltip>
 
         <NavItem href="/" label="Catalog">
           <SquareLibrary className="h-5 w-5" />
         </NavItem>
+
+        <NavItem href="/my-checkouts" label="My Checkouts">
+          <BookMarked className="h-5 w-5" />
+        </NavItem>
+
+        <AdminNavItem variant="desktop" />
+        <SignInNavItem variant="desktop" />
 
         <User />
       </nav>
@@ -98,38 +105,28 @@ export function DesktopNav() {
 
 export function MobileNav() {
   return (
-    <Sheet>
-      <SheetTrigger asChild>
-        <Button size="icon" variant="outline" className="border-[#e5e7eb] sm:hidden">
-          <PanelLeft className="h-5 w-5" />
-          <span className="sr-only">Toggle Menu</span>
-        </Button>
-      </SheetTrigger>
-      <SheetContent side="left" className="sm:max-w-xs">
-        <nav className="grid gap-6 text-lg font-medium">
-          <User
-            // href="#"
-            // className="group flex h-10 w-10 shrink-0 items-center justify-center gap-2 rounded-full bg-primary text-lg font-semibold text-primary-foreground md:text-base"
-          >
-            
-          </User>
-          <Link
-            href="/home"
-            className="flex items-center gap-4 px-2.5 text-muted-foreground hover:text-foreground"
-          >
-            <Home className="h-5 w-5" />
-            Home
-          </Link>
-          <Link
-            href="/"
-            className="flex items-center gap-4 px-2.5 text-muted-foreground hover:text-foreground"
-          >
-            <Home className="h-5 w-5" />
-            Catalog
-          </Link>
-        </nav>
-      </SheetContent>
-    </Sheet>
+    <nav className="flex items-center gap-2 sm:hidden">
+      <Link
+        href="/home"
+        className="bg-white group flex h-9 w-9 shrink-0 items-center justify-center gap-2 rounded-full bg-primary text-lg font-semibold text-primary-foreground"
+      >
+        <img src='/logo.svg' alt="RVAP" />
+        <span className="sr-only">Home</span>
+      </Link>
+
+      <MobileNavItem href="/" label="Catalog">
+        <SquareLibrary className="h-5 w-5" />
+      </MobileNavItem>
+
+      <MobileNavItem href="/my-checkouts" label="My Checkouts">
+        <BookMarked className="h-5 w-5" />
+      </MobileNavItem>
+
+      <AdminNavItem variant="mobile" />
+      <SignInNavItem variant="mobile" />
+
+      <User />
+    </nav>
   );
 }
 

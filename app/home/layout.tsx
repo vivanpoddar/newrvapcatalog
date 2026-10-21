@@ -17,7 +17,6 @@ import {
   TooltipContent,
   TooltipTrigger
 } from '@/components/ui/tooltip';
-import { Analytics } from '@vercel/analytics/react';
 import Providers from '../(dashboard)/providers';
 import { NavItem } from '../(dashboard)/nav-item';
 import { User } from '../(dashboard)/user';
@@ -41,7 +40,6 @@ export default function HomeLayout({
             {children}
           </main>
         </div>
-        <Analytics />
       </main>
     </Providers>
   );
